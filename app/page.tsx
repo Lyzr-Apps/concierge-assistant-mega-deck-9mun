@@ -207,35 +207,98 @@ const SAMPLE_MESSAGES: ChatMessage[] = [
 ]
 
 // ─── Helpers ────────────────────────────────────────────────
+
+function safeParse(val: unknown): Record<string, unknown> | null {
+  if (val && typeof val === 'object' && !Array.isArray(val)) return val as Record<string, unknown>
+  if (typeof val === 'string') {
+    try {
+      const parsed = JSON.parse(val)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, unknown>
+    } catch { /* not valid JSON */ }
+  }
+  return null
+}
+
+function buildConciergeResponse(res: Record<string, unknown>, fallbackMessage: string): ConciergeResponse {
+  return {
+    message: (res?.message as string) || fallbackMessage || '',
+    request_type: (res?.request_type as string) || 'general',
+    recommendations: Array.isArray(res?.recommendations) ? res.recommendations : [],
+    booking_details: res?.booking_details && typeof res.booking_details === 'object'
+      ? (res.booking_details as BookingDetails)
+      : null,
+    escalation: res?.escalation && typeof res.escalation === 'object'
+      ? (res.escalation as Escalation)
+      : null,
+    suggested_actions: Array.isArray(res?.suggested_actions) ? res.suggested_actions : [],
+  }
+}
+
 function parseAgentResponse(apiResult: AIAgentResponse): ConciergeResponse | null {
   if (!apiResult?.success) return null
 
-  let result = apiResult?.response?.result as Record<string, unknown> | string | undefined
+  const fallbackMsg = (apiResult?.response?.message as string) ||
+    (apiResult?.response?.result as Record<string, unknown>)?.text as string || ''
 
-  if (typeof result === 'string') {
-    try {
-      result = JSON.parse(result) as Record<string, unknown>
-    } catch {
-      return {
-        message: result as string,
-        request_type: 'general',
-        recommendations: [],
-        booking_details: null,
-        escalation: null,
-        suggested_actions: [],
+  // Strategy 1: Check raw_response first — it often contains the full structured JSON
+  // The raw_response has shape: { "response": "<stringified JSON with all fields>", "module_outputs": {...} }
+  if (apiResult?.raw_response) {
+    const rawParsed = safeParse(apiResult.raw_response)
+    if (rawParsed) {
+      // The inner "response" field is the actual structured agent output (often stringified)
+      const innerResponse = safeParse(rawParsed.response)
+      if (innerResponse && (innerResponse.recommendations || innerResponse.request_type || innerResponse.booking_details)) {
+        return buildConciergeResponse(innerResponse, fallbackMsg)
+      }
+      // Maybe raw_response itself has the fields directly
+      if (rawParsed.recommendations || rawParsed.request_type || rawParsed.booking_details) {
+        return buildConciergeResponse(rawParsed, fallbackMsg)
       }
     }
   }
 
-  const res = result as Record<string, unknown> | undefined
+  // Strategy 2: Check response.result directly
+  const result = apiResult?.response?.result
+  const resParsed = safeParse(result)
+  if (resParsed) {
+    // If result has structured fields (message, recommendations, etc.), use it
+    if (resParsed.recommendations || resParsed.request_type || resParsed.booking_details) {
+      return buildConciergeResponse(resParsed, fallbackMsg)
+    }
+    // result might just be { text: "..." } — check for nested stringified content
+    if (typeof resParsed.text === 'string') {
+      const textParsed = safeParse(resParsed.text)
+      if (textParsed && (textParsed.recommendations || textParsed.request_type)) {
+        return buildConciergeResponse(textParsed, fallbackMsg)
+      }
+    }
+  }
 
+  // Strategy 3: result is a plain string, try to parse as JSON
+  if (typeof result === 'string') {
+    const strParsed = safeParse(result)
+    if (strParsed && (strParsed.recommendations || strParsed.request_type)) {
+      return buildConciergeResponse(strParsed, fallbackMsg)
+    }
+    // It's just plain text
+    return {
+      message: result || fallbackMsg,
+      request_type: 'general',
+      recommendations: [],
+      booking_details: null,
+      escalation: null,
+      suggested_actions: [],
+    }
+  }
+
+  // Strategy 4: Fallback — return text-only response
   return {
-    message: (res?.message as string) || (apiResult?.response?.message as string) || '',
-    request_type: (res?.request_type as string) || 'general',
-    recommendations: Array.isArray(res?.recommendations) ? res.recommendations : [],
-    booking_details: res?.booking_details ? (res.booking_details as BookingDetails) : null,
-    escalation: res?.escalation ? (res.escalation as Escalation) : null,
-    suggested_actions: Array.isArray(res?.suggested_actions) ? res.suggested_actions : [],
+    message: fallbackMsg,
+    request_type: 'general',
+    recommendations: [],
+    booking_details: null,
+    escalation: null,
+    suggested_actions: [],
   }
 }
 
