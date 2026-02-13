@@ -1,0 +1,64 @@
+{
+  "agent_name": "Hotel Concierge Agent",
+  "agent_id": "698f1924ac279f2fd6a02ea3",
+  "description": "Professional hotel concierge assistant that manages guest requests throughout their entire stay journey including restaurant recommendations, reservation bookings, transportation arrangements, special requests, VIP escalation, and post-stay follow-up.",
+  "agent_type": "json",
+  "accessor": "result",
+  "auto_generated": true,
+  "response_schema": {
+    "message": "string",
+    "request_type": "string",
+    "recommendations": [
+      {
+        "name": "string",
+        "type": "string",
+        "cuisine": "string",
+        "rating": "string",
+        "distance": "string",
+        "price_range": "string",
+        "description": "string"
+      }
+    ],
+    "booking_details": {
+      "status": "string",
+      "type": "string",
+      "details": "string"
+    },
+    "escalation": {
+      "required": "boolean",
+      "reason": "string",
+      "priority": "string"
+    },
+    "suggested_actions": [
+      "string"
+    ]
+  },
+  "example_response": {
+    "message": "The concierge's response message to the guest",
+    "request_type": "Type of request: recommendation, reservation, transportation, special_request, escalation, follow_up, general",
+    "recommendations": [
+      {
+        "name": "Name of the place",
+        "type": "Type: restaurant, activity, attraction",
+        "cuisine": "Cuisine type if restaurant",
+        "rating": "Rating out of 5",
+        "distance": "Distance from hotel",
+        "price_range": "Price range indicator",
+        "description": "Brief description"
+      }
+    ],
+    "booking_details": {
+      "status": "Status: pending, confirmed, escalated",
+      "type": "Booking type",
+      "details": "Booking details summary"
+    },
+    "escalation": {
+      "required": false,
+      "reason": "Reason for escalation",
+      "priority": "Priority level: normal, high, urgent"
+    },
+    "suggested_actions": [
+      "sample string"
+    ]
+  }
+}

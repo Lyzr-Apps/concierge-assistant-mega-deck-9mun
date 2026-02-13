@@ -1,0 +1,28 @@
+{
+  "agents": [
+    {
+      "agent_id": "698f1924ac279f2fd6a02ea3",
+      "name": "Hotel Concierge Agent",
+      "node_id": "concierge_agent",
+      "provider": "openai",
+      "model": "gpt-4.1",
+      "temperature": 0.5,
+      "top_p": 0.95,
+      "has_knowledge_base": true,
+      "rag_id": "698f1908869797813b07eb13",
+      "rag_name": "localattractionsdatabaselq67",
+      "image_output_config": null,
+      "voice_config": null,
+      "file_output": false
+    }
+  ],
+  "rag_ids": [
+    {
+      "rag_id": "698f1908869797813b07eb13",
+      "rag_name": "localattractionsdatabaselq67",
+      "knowledge_base_name": "Local Attractions Database",
+      "agent_id": "698f1924ac279f2fd6a02ea3"
+    }
+  ],
+  "schedules": []
+}

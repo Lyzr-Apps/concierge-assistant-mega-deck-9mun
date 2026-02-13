@@ -1,0 +1,32 @@
+{
+  "nodes": [
+    {
+      "id": "input_node",
+      "type": "Input",
+      "label": "Guest Chat Input",
+      "nodeCategory": "input"
+    },
+    {
+      "id": "concierge_agent",
+      "type": "Agent",
+      "label": "Hotel Concierge Agent",
+      "nodeCategory": "agent"
+    },
+    {
+      "id": "output_node",
+      "type": "Output",
+      "label": "Concierge Response",
+      "nodeCategory": "end"
+    }
+  ],
+  "edges": [
+    {
+      "source": "input_node",
+      "target": "concierge_agent"
+    },
+    {
+      "source": "concierge_agent",
+      "target": "output_node"
+    }
+  ]
+}
