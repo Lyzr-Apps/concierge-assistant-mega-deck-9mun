@@ -1,0 +1,13 @@
+{
+  "agent_name": "Voice Escalation Agent",
+  "agent_id": "698f22a2ac279f2fd6a02f08",
+  "description": "Voice-enabled escalation support agent for hotel guests handling complex requests and VIP issues via real-time voice conversation.",
+  "agent_type": "voice",
+  "accessor": "voice",
+  "auto_generated": true,
+  "response_schema": {
+    "message": "string",
+    "resolution_status": "string",
+    "next_steps": "string"
+  }
+}

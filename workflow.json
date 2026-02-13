@@ -1,32 +1,16 @@
 {
   "nodes": [
-    {
-      "id": "input_node",
-      "type": "Input",
-      "label": "Guest Chat Input",
-      "nodeCategory": "input"
-    },
-    {
-      "id": "concierge_agent",
-      "type": "Agent",
-      "label": "Hotel Concierge Agent",
-      "nodeCategory": "agent"
-    },
-    {
-      "id": "output_node",
-      "type": "Output",
-      "label": "Concierge Response",
-      "nodeCategory": "end"
-    }
+    {"id": "input_node", "type": "Input", "label": "Guest Chat Input", "nodeCategory": "input"},
+    {"id": "concierge_agent", "type": "Agent", "label": "Hotel Concierge Agent", "nodeCategory": "agent"},
+    {"id": "escalation_check", "type": "Conditional", "label": "Escalation Required?", "nodeCategory": "conditional"},
+    {"id": "voice_escalation_agent", "type": "Agent", "label": "Voice Escalation Agent", "nodeCategory": "agent"},
+    {"id": "output_node", "type": "Output", "label": "Concierge Response", "nodeCategory": "end"}
   ],
   "edges": [
-    {
-      "source": "input_node",
-      "target": "concierge_agent"
-    },
-    {
-      "source": "concierge_agent",
-      "target": "output_node"
-    }
+    {"source": "input_node", "target": "concierge_agent"},
+    {"source": "concierge_agent", "target": "escalation_check"},
+    {"source": "escalation_check", "target": "voice_escalation_agent"},
+    {"source": "escalation_check", "target": "output_node"},
+    {"source": "voice_escalation_agent", "target": "output_node"}
   ]
 }

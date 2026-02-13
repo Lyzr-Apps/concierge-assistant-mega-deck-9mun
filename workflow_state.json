@@ -14,6 +14,26 @@
       "image_output_config": null,
       "voice_config": null,
       "file_output": false
+    },
+    {
+      "agent_id": "698f22a2ac279f2fd6a02f08",
+      "name": "Voice Escalation Agent",
+      "node_id": "voice_escalation_agent",
+      "provider": "openai",
+      "model": "gpt-4o-mini",
+      "temperature": 0.6,
+      "top_p": 0.95,
+      "has_knowledge_base": false,
+      "rag_id": null,
+      "rag_name": null,
+      "image_output_config": null,
+      "voice_config": {
+        "initiator": "human",
+        "message": "",
+        "language": "English",
+        "voice": "sage"
+      },
+      "file_output": false
     }
   ],
   "rag_ids": [

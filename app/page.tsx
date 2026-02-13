@@ -42,10 +42,15 @@ import {
   FaCrown,
   FaPhoneAlt,
   FaFileAlt,
+  FaMicrophone,
+  FaMicrophoneSlash,
+  FaPhone,
+  FaPhoneSlash,
 } from 'react-icons/fa'
 
 // ─── Constants ──────────────────────────────────────────────
 const AGENT_ID = '698f1924ac279f2fd6a02ea3'
+const VOICE_AGENT_ID = '698f22a2ac279f2fd6a02f08'
 const RAG_ID = '698f1908869797813b07eb13'
 
 // ─── Types ──────────────────────────────────────────────────
@@ -87,6 +92,13 @@ interface ChatMessage {
   timestamp: string
   parsedResponse?: ConciergeResponse
 }
+
+interface VoiceTranscriptEntry {
+  role: 'guest' | 'agent'
+  text: string
+}
+
+type VoiceCallState = 'idle' | 'connecting' | 'active' | 'ended'
 
 // ─── Sample Data ────────────────────────────────────────────
 const SAMPLE_MESSAGES: ChatMessage[] = [
@@ -240,17 +252,14 @@ function parseAgentResponse(apiResult: AIAgentResponse): ConciergeResponse | nul
   const fallbackMsg = (apiResult?.response?.message as string) ||
     (apiResult?.response?.result as Record<string, unknown>)?.text as string || ''
 
-  // Strategy 1: Check raw_response first — it often contains the full structured JSON
-  // The raw_response has shape: { "response": "<stringified JSON with all fields>", "module_outputs": {...} }
+  // Strategy 1: Check raw_response first
   if (apiResult?.raw_response) {
     const rawParsed = safeParse(apiResult.raw_response)
     if (rawParsed) {
-      // The inner "response" field is the actual structured agent output (often stringified)
       const innerResponse = safeParse(rawParsed.response)
       if (innerResponse && (innerResponse.recommendations || innerResponse.request_type || innerResponse.booking_details)) {
         return buildConciergeResponse(innerResponse, fallbackMsg)
       }
-      // Maybe raw_response itself has the fields directly
       if (rawParsed.recommendations || rawParsed.request_type || rawParsed.booking_details) {
         return buildConciergeResponse(rawParsed, fallbackMsg)
       }
@@ -261,11 +270,9 @@ function parseAgentResponse(apiResult: AIAgentResponse): ConciergeResponse | nul
   const result = apiResult?.response?.result
   const resParsed = safeParse(result)
   if (resParsed) {
-    // If result has structured fields (message, recommendations, etc.), use it
     if (resParsed.recommendations || resParsed.request_type || resParsed.booking_details) {
       return buildConciergeResponse(resParsed, fallbackMsg)
     }
-    // result might just be { text: "..." } — check for nested stringified content
     if (typeof resParsed.text === 'string') {
       const textParsed = safeParse(resParsed.text)
       if (textParsed && (textParsed.recommendations || textParsed.request_type)) {
@@ -274,13 +281,12 @@ function parseAgentResponse(apiResult: AIAgentResponse): ConciergeResponse | nul
     }
   }
 
-  // Strategy 3: result is a plain string, try to parse as JSON
+  // Strategy 3: result is a plain string
   if (typeof result === 'string') {
     const strParsed = safeParse(result)
     if (strParsed && (strParsed.recommendations || strParsed.request_type)) {
       return buildConciergeResponse(strParsed, fallbackMsg)
     }
-    // It's just plain text
     return {
       message: result || fallbackMsg,
       request_type: 'general',
@@ -291,7 +297,7 @@ function parseAgentResponse(apiResult: AIAgentResponse): ConciergeResponse | nul
     }
   }
 
-  // Strategy 4: Fallback — return text-only response
+  // Strategy 4: Fallback
   return {
     message: fallbackMsg,
     request_type: 'general',
@@ -365,6 +371,12 @@ function formatInline(text: string) {
 function getTimestamp(): string {
   const now = new Date()
   return now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
+
+function formatCallDuration(seconds: number): string {
+  const mins = Math.floor(seconds / 60)
+  const secs = seconds % 60
+  return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`
 }
 
 // ─── Sub-Components ─────────────────────────────────────────
@@ -470,7 +482,7 @@ function BookingStatusCard({ booking }: { booking: BookingDetails }) {
   )
 }
 
-function EscalationBanner({ escalation }: { escalation: Escalation }) {
+function EscalationBanner({ escalation, onCallStaff }: { escalation: Escalation; onCallStaff?: () => void }) {
   if (!escalation?.required) return null
   const priorityMap: Record<string, { cls: string; label: string }> = {
     urgent: { cls: 'text-red-700 bg-red-50 border-red-300', label: 'Urgent' },
@@ -491,7 +503,12 @@ function EscalationBanner({ escalation }: { escalation: Escalation }) {
           </Badge>
         </div>
         {escalation?.reason && <p className="text-xs text-muted-foreground leading-relaxed mb-2">{escalation.reason}</p>}
-        <Button size="sm" variant="outline" className="font-sans text-xs h-7 border-destructive text-destructive hover:bg-destructive/10">
+        <Button
+          size="sm"
+          variant="outline"
+          className="font-sans text-xs h-7 border-destructive text-destructive hover:bg-destructive/10"
+          onClick={onCallStaff}
+        >
           <FaPhoneAlt className="w-2.5 h-2.5 mr-1" />
           Call Staff
         </Button>
@@ -504,10 +521,12 @@ function ChatBubble({
   msg,
   onSuggestion,
   onBook,
+  onCallStaff,
 }: {
   msg: ChatMessage
   onSuggestion?: (a: string) => void
   onBook?: (n: string) => void
+  onCallStaff?: () => void
 }) {
   const isGuest = msg.role === 'guest'
   const parsed = msg.parsedResponse
@@ -548,7 +567,7 @@ function ChatBubble({
 
         {parsed?.escalation?.required && (
           <div className="mt-2 w-full">
-            <EscalationBanner escalation={parsed.escalation} />
+            <EscalationBanner escalation={parsed.escalation} onCallStaff={onCallStaff} />
           </div>
         )}
 
@@ -784,6 +803,177 @@ function KnowledgeBasePanel() {
   )
 }
 
+// ─── Voice Call Modal ───────────────────────────────────────
+
+function VoiceCallModal({
+  callState,
+  transcript,
+  agentThinking,
+  isMuted,
+  callDuration,
+  onToggleMute,
+  onEndCall,
+}: {
+  callState: VoiceCallState
+  transcript: VoiceTranscriptEntry[]
+  agentThinking: boolean
+  isMuted: boolean
+  callDuration: number
+  onToggleMute: () => void
+  onEndCall: () => void
+}) {
+  const transcriptEndRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [transcript, agentThinking])
+
+  if (callState === 'idle') return null
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+      <div className="relative w-full max-w-md mx-4 bg-card rounded-2xl shadow-2xl border border-border/30 overflow-hidden">
+        {/* Header */}
+        <div className="bg-primary px-6 py-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-primary-foreground/20 flex items-center justify-center">
+                <FaPhone className="w-4 h-4 text-primary-foreground" />
+              </div>
+              <div>
+                <h3 className="text-base font-serif font-semibold text-primary-foreground">Voice Escalation</h3>
+                <p className="text-xs text-primary-foreground/70 font-sans">
+                  {callState === 'connecting' ? 'Connecting to staff...' : callState === 'active' ? 'Call in progress' : 'Call ended'}
+                </p>
+              </div>
+            </div>
+            {callState === 'active' && (
+              <div className="flex items-center gap-1.5 bg-primary-foreground/15 rounded-full px-3 py-1">
+                <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse" />
+                <span className="text-xs font-sans font-medium text-primary-foreground">{formatCallDuration(callDuration)}</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Connecting state */}
+        {callState === 'connecting' && (
+          <div className="px-6 py-12 flex flex-col items-center gap-4">
+            <div className="relative w-20 h-20">
+              <div className="absolute inset-0 rounded-full border-2 border-primary/30 animate-ping" />
+              <div className="absolute inset-2 rounded-full border-2 border-primary/50 animate-ping" style={{ animationDelay: '0.3s' }} />
+              <div className="absolute inset-4 rounded-full bg-primary/10 flex items-center justify-center">
+                <FaPhone className="w-6 h-6 text-primary animate-pulse" />
+              </div>
+            </div>
+            <p className="text-sm font-sans text-muted-foreground">Establishing secure connection...</p>
+            <div className="flex items-center gap-2">
+              <FaSpinner className="w-3 h-3 animate-spin text-primary" />
+              <span className="text-xs font-sans text-muted-foreground">Please allow microphone access when prompted</span>
+            </div>
+          </div>
+        )}
+
+        {/* Active call / ended state */}
+        {(callState === 'active' || callState === 'ended') && (
+          <>
+            {/* Microphone visualization */}
+            <div className="px-6 pt-5 pb-3 flex flex-col items-center">
+              <div className="relative w-16 h-16 mb-2">
+                {callState === 'active' && !isMuted && (
+                  <>
+                    <div className="absolute inset-0 rounded-full bg-primary/10 animate-ping" />
+                    <div className="absolute inset-1 rounded-full bg-primary/15 animate-pulse" />
+                  </>
+                )}
+                <div className={`relative w-16 h-16 rounded-full flex items-center justify-center transition-colors duration-300 ${isMuted ? 'bg-muted' : 'bg-primary/10'}`}>
+                  {isMuted ? (
+                    <FaMicrophoneSlash className="w-6 h-6 text-muted-foreground" />
+                  ) : (
+                    <FaMicrophone className="w-6 h-6 text-primary" />
+                  )}
+                </div>
+              </div>
+              {isMuted && callState === 'active' && (
+                <span className="text-[11px] font-sans text-muted-foreground">Microphone muted</span>
+              )}
+              {callState === 'ended' && (
+                <span className="text-xs font-sans text-muted-foreground mt-1">Call ended</span>
+              )}
+            </div>
+
+            {/* Transcript */}
+            <div className="px-6 pb-3">
+              <h4 className="text-[11px] font-sans font-semibold text-muted-foreground uppercase tracking-wider mb-2">Live Transcript</h4>
+              <ScrollArea className="h-48 rounded-lg border border-border/30 bg-background">
+                <div className="p-3 space-y-2.5">
+                  {transcript.length === 0 && !agentThinking && (
+                    <p className="text-xs text-muted-foreground font-sans text-center py-6">
+                      {callState === 'active' ? 'Start speaking - your conversation will appear here...' : 'No transcript recorded.'}
+                    </p>
+                  )}
+                  {transcript.map((entry, idx) => (
+                    <div key={idx} className={`flex ${entry.role === 'guest' ? 'justify-end' : 'justify-start'}`}>
+                      <div className={`max-w-[80%] rounded-xl px-3 py-2 ${entry.role === 'guest' ? 'bg-primary/10 text-foreground' : 'bg-secondary text-secondary-foreground'}`}>
+                        <span className="text-[10px] font-sans font-semibold uppercase tracking-wider text-muted-foreground block mb-0.5">
+                          {entry.role === 'guest' ? 'You' : 'Staff'}
+                        </span>
+                        <p className="text-xs font-sans leading-relaxed">{entry.text}</p>
+                      </div>
+                    </div>
+                  ))}
+                  {agentThinking && (
+                    <div className="flex justify-start">
+                      <div className="bg-secondary rounded-xl px-3 py-2">
+                        <span className="text-[10px] font-sans font-semibold uppercase tracking-wider text-muted-foreground block mb-0.5">Staff</span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-1.5 h-1.5 bg-primary/50 rounded-full animate-bounce" />
+                          <span className="w-1.5 h-1.5 bg-primary/50 rounded-full animate-bounce" style={{ animationDelay: '0.15s' }} />
+                          <span className="w-1.5 h-1.5 bg-primary/50 rounded-full animate-bounce" style={{ animationDelay: '0.3s' }} />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  <div ref={transcriptEndRef} />
+                </div>
+              </ScrollArea>
+            </div>
+
+            {/* Controls */}
+            <div className="px-6 pb-6 pt-2 flex items-center justify-center gap-4">
+              {callState === 'active' && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className={`w-12 h-12 rounded-full p-0 transition-all duration-200 ${isMuted ? 'bg-muted border-muted-foreground/30' : 'border-border/40 hover:bg-secondary'}`}
+                  onClick={onToggleMute}
+                >
+                  {isMuted ? (
+                    <FaMicrophoneSlash className="w-5 h-5 text-muted-foreground" />
+                  ) : (
+                    <FaMicrophone className="w-5 h-5 text-foreground" />
+                  )}
+                </Button>
+              )}
+              <Button
+                size="sm"
+                className={`h-12 rounded-full px-6 font-sans text-sm font-medium transition-all duration-200 ${callState === 'active' ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90 w-12 p-0' : 'bg-primary text-primary-foreground hover:bg-primary/90'}`}
+                onClick={onEndCall}
+              >
+                {callState === 'active' ? (
+                  <FaPhoneSlash className="w-5 h-5" />
+                ) : (
+                  'Close'
+                )}
+              </Button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
 // ─── Main Page ──────────────────────────────────────────────
 export default function Page() {
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -797,6 +987,25 @@ export default function Page() {
   const [sessionId, setSessionId] = useState('')
   const chatEndRef = useRef<HTMLDivElement>(null)
 
+  // ─── Voice call state ──────────────────────────────────
+  const [voiceCallActive, setVoiceCallActive] = useState(false)
+  const [voiceCallState, setVoiceCallState] = useState<VoiceCallState>('idle')
+  const [voiceTranscript, setVoiceTranscript] = useState<VoiceTranscriptEntry[]>([])
+  const [agentThinking, setAgentThinking] = useState(false)
+  const [isMuted, setIsMuted] = useState(false)
+  const [callDuration, setCallDuration] = useState(0)
+
+  const isMutedRef = useRef(false)
+  const wsRef = useRef<WebSocket | null>(null)
+  const audioContextRef = useRef<AudioContext | null>(null)
+  const micStreamRef = useRef<MediaStream | null>(null)
+  const processorRef = useRef<ScriptProcessorNode | null>(null)
+  const sourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null)
+  const silentGainRef = useRef<GainNode | null>(null)
+  const nextPlayTimeRef = useRef(0)
+  const callTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const sampleRateRef = useRef(24000)
+
   useEffect(() => {
     setSessionId(Date.now().toString(36) + Math.random().toString(36).substring(2, 9))
   }, [])
@@ -804,6 +1013,32 @@ export default function Page() {
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, sampleDataOn])
+
+  // Keep isMutedRef in sync
+  useEffect(() => {
+    isMutedRef.current = isMuted
+  }, [isMuted])
+
+  // Call duration timer
+  useEffect(() => {
+    if (voiceCallState === 'active') {
+      setCallDuration(0)
+      callTimerRef.current = setInterval(() => {
+        setCallDuration((prev) => prev + 1)
+      }, 1000)
+    } else {
+      if (callTimerRef.current) {
+        clearInterval(callTimerRef.current)
+        callTimerRef.current = null
+      }
+    }
+    return () => {
+      if (callTimerRef.current) {
+        clearInterval(callTimerRef.current)
+        callTimerRef.current = null
+      }
+    }
+  }, [voiceCallState])
 
   // Welcome message
   useEffect(() => {
@@ -902,6 +1137,256 @@ export default function Page() {
     }
   }
 
+  // ─── Voice call functions ─────────────────────────────
+
+  const playAudioChunk = useCallback((base64Audio: string, sampleRate: number) => {
+    if (!audioContextRef.current) return
+    const ctx = audioContextRef.current
+
+    // Decode base64 to PCM16 Int16Array
+    const binary = atob(base64Audio)
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+    const pcm16 = new Int16Array(bytes.buffer)
+
+    // Convert to Float32
+    const float32 = new Float32Array(pcm16.length)
+    for (let i = 0; i < pcm16.length; i++) float32[i] = pcm16[i] / 32768
+
+    // Create audio buffer
+    const buffer = ctx.createBuffer(1, float32.length, sampleRate)
+    buffer.copyToChannel(float32, 0)
+
+    const source = ctx.createBufferSource()
+    source.buffer = buffer
+    source.connect(ctx.destination)
+
+    // Schedule sequentially to avoid garbled overlapping speech
+    const now = ctx.currentTime
+    const startTime = Math.max(now, nextPlayTimeRef.current)
+    source.start(startTime)
+    nextPlayTimeRef.current = startTime + buffer.duration
+  }, [])
+
+  const startVoiceCall = useCallback(async () => {
+    setVoiceCallActive(true)
+    setVoiceCallState('connecting')
+    setVoiceTranscript([])
+    setAgentThinking(false)
+    setIsMuted(false)
+    isMutedRef.current = false
+    setCallDuration(0)
+    nextPlayTimeRef.current = 0
+    setActiveAgentId(VOICE_AGENT_ID)
+
+    try {
+      // 1. Start session
+      const res = await fetch('https://voice-sip.studio.lyzr.ai/session/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agentId: VOICE_AGENT_ID }),
+      })
+
+      if (!res.ok) {
+        throw new Error(`Session start failed: ${res.status}`)
+      }
+
+      const data = await res.json()
+      const wsUrl = data?.wsUrl
+      const sampleRate = data?.audioConfig?.sampleRate ?? 24000
+      sampleRateRef.current = sampleRate
+
+      if (!wsUrl) {
+        throw new Error('No wsUrl in session response')
+      }
+
+      // 2. Create AudioContext
+      const audioContext = new AudioContext({ sampleRate })
+      audioContextRef.current = audioContext
+
+      // 3. Get microphone
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          sampleRate: { ideal: sampleRate },
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+        },
+      })
+      micStreamRef.current = stream
+
+      // 4. Connect WebSocket
+      const ws = new WebSocket(wsUrl)
+      wsRef.current = ws
+
+      ws.onopen = () => {
+        setVoiceCallState('active')
+
+        // Set up audio capture
+        const micSource = audioContext.createMediaStreamSource(stream)
+        const processor = audioContext.createScriptProcessor(4096, 1, 1)
+
+        // CRITICAL: Connect to silent gain node, NOT destination
+        const silentGain = audioContext.createGain()
+        silentGain.gain.value = 0
+        silentGain.connect(audioContext.destination)
+
+        micSource.connect(processor)
+        processor.connect(silentGain)
+
+        sourceNodeRef.current = micSource
+        processorRef.current = processor
+        silentGainRef.current = silentGain
+
+        processor.onaudioprocess = (e) => {
+          if (ws.readyState !== WebSocket.OPEN) return
+          if (isMutedRef.current) return
+
+          const float32 = e.inputBuffer.getChannelData(0)
+
+          // Convert Float32 to PCM16
+          const pcm16 = new Int16Array(float32.length)
+          for (let i = 0; i < float32.length; i++) {
+            const s = Math.max(-1, Math.min(1, float32[i]))
+            pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF
+          }
+
+          // Convert to base64
+          const uint8 = new Uint8Array(pcm16.buffer)
+          let binaryStr = ''
+          for (let i = 0; i < uint8.length; i++) binaryStr += String.fromCharCode(uint8[i])
+          const base64 = btoa(binaryStr)
+
+          ws.send(JSON.stringify({ type: 'audio', audio: base64, sampleRate }))
+        }
+      }
+
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data)
+
+          if (msg.type === 'audio' && msg.audio) {
+            playAudioChunk(msg.audio, sampleRateRef.current)
+          } else if (msg.type === 'transcript') {
+            const role = msg.role === 'user' ? 'guest' : 'agent'
+            const text = msg.text || msg.content || msg.transcript || ''
+            if (text) {
+              setVoiceTranscript((prev) => [...prev, { role: role as 'guest' | 'agent', text }])
+              setAgentThinking(false)
+            }
+          } else if (msg.type === 'thinking') {
+            setAgentThinking(true)
+          } else if (msg.type === 'clear') {
+            setAgentThinking(false)
+          } else if (msg.type === 'error') {
+            setVoiceTranscript((prev) => [...prev, { role: 'agent', text: `Error: ${msg.message || 'An error occurred during the call.'}` }])
+            endVoiceCall()
+          }
+        } catch {
+          // Ignore non-JSON messages
+        }
+      }
+
+      ws.onerror = () => {
+        setVoiceTranscript((prev) => [...prev, { role: 'agent', text: 'Connection error. Please try again.' }])
+        endVoiceCall()
+      }
+
+      ws.onclose = () => {
+        if (voiceCallState !== 'ended') {
+          setVoiceCallState('ended')
+        }
+      }
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : 'Failed to start voice call'
+      setVoiceTranscript([{ role: 'agent', text: `Could not connect: ${errorMessage}` }])
+      setVoiceCallState('ended')
+    }
+  }, [playAudioChunk, voiceCallState])
+
+  const endVoiceCall = useCallback(() => {
+    // Close WebSocket
+    if (wsRef.current) {
+      wsRef.current.close()
+      wsRef.current = null
+    }
+
+    // Disconnect audio processing nodes
+    if (processorRef.current) {
+      processorRef.current.disconnect()
+      processorRef.current = null
+    }
+    if (sourceNodeRef.current) {
+      sourceNodeRef.current.disconnect()
+      sourceNodeRef.current = null
+    }
+    if (silentGainRef.current) {
+      silentGainRef.current.disconnect()
+      silentGainRef.current = null
+    }
+
+    // Stop microphone tracks
+    if (micStreamRef.current) {
+      micStreamRef.current.getTracks().forEach((track) => track.stop())
+      micStreamRef.current = null
+    }
+
+    // Close AudioContext
+    if (audioContextRef.current) {
+      audioContextRef.current.close()
+      audioContextRef.current = null
+    }
+
+    nextPlayTimeRef.current = 0
+    setVoiceCallState('ended')
+    setAgentThinking(false)
+    setActiveAgentId(null)
+
+    // Add a system message to chat about the call
+    const transcriptSummary = voiceTranscript.length > 0
+      ? `Voice escalation call completed (${formatCallDuration(callDuration)}). ${voiceTranscript.length} messages exchanged.`
+      : 'Voice escalation call completed.'
+
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `voice-${Date.now()}`,
+        role: 'concierge',
+        content: transcriptSummary,
+        timestamp: getTimestamp(),
+      },
+    ])
+
+    // Reset to idle after brief delay
+    setTimeout(() => {
+      setVoiceCallState('idle')
+      setVoiceCallActive(false)
+    }, 2000)
+  }, [voiceTranscript, callDuration])
+
+  const handleCloseVoiceModal = useCallback(() => {
+    if (voiceCallState === 'active' || voiceCallState === 'connecting') {
+      endVoiceCall()
+    } else {
+      setVoiceCallState('idle')
+      setVoiceCallActive(false)
+    }
+  }, [voiceCallState, endVoiceCall])
+
+  const toggleMute = useCallback(() => {
+    setIsMuted((prev) => !prev)
+  }, [])
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      if (wsRef.current) wsRef.current.close()
+      if (micStreamRef.current) micStreamRef.current.getTracks().forEach((t) => t.stop())
+      if (audioContextRef.current) audioContextRef.current.close()
+      if (callTimerRef.current) clearInterval(callTimerRef.current)
+    }
+  }, [])
+
   const quickActions = [
     { key: 'restaurants', icon: <FaUtensils className="w-4 h-4" />, label: 'Dining' },
     { key: 'transportation', icon: <FaCar className="w-4 h-4" />, label: 'Transport' },
@@ -911,6 +1396,19 @@ export default function Page() {
 
   return (
     <div className="flex flex-col h-screen bg-background">
+      {/* ── Voice Call Modal ──────────────────────────────── */}
+      {voiceCallActive && (
+        <VoiceCallModal
+          callState={voiceCallState}
+          transcript={voiceTranscript}
+          agentThinking={agentThinking}
+          isMuted={isMuted}
+          callDuration={callDuration}
+          onToggleMute={toggleMute}
+          onEndCall={handleCloseVoiceModal}
+        />
+      )}
+
       {/* ── Header ───────────────────────────────────────── */}
       <header className="flex items-center justify-between px-4 lg:px-6 py-3 bg-card border-b border-border/30 shadow-sm flex-shrink-0 z-10">
         <div className="flex items-center gap-3">
@@ -949,7 +1447,13 @@ export default function Page() {
 
           <Separator orientation="vertical" className="h-5" />
 
-          <Button size="sm" variant="outline" className="font-sans text-xs border-destructive/40 text-destructive hover:bg-destructive/10 h-8">
+          <Button
+            size="sm"
+            variant="outline"
+            className="font-sans text-xs border-destructive/40 text-destructive hover:bg-destructive/10 h-8"
+            onClick={startVoiceCall}
+            disabled={voiceCallActive}
+          >
             <FaPhoneAlt className="w-3 h-3 sm:mr-1.5" />
             <span className="hidden sm:inline">Speak to Staff</span>
           </Button>
@@ -990,7 +1494,7 @@ export default function Page() {
               <ScrollArea className="flex-1">
                 <div className="px-4 lg:px-6 py-4 max-w-2xl mx-auto">
                   {displayMessages.map((m) => (
-                    <ChatBubble key={m.id} msg={m} onSuggestion={handleSuggestion} onBook={handleBook} />
+                    <ChatBubble key={m.id} msg={m} onSuggestion={handleSuggestion} onBook={handleBook} onCallStaff={startVoiceCall} />
                   ))}
                   {isLoading && (
                     <div className="flex justify-start mb-4">
@@ -1070,7 +1574,7 @@ export default function Page() {
                 <ScrollArea className="flex-1">
                   <div className="p-4 space-y-4">
                     {/* Escalation */}
-                    {latestParsed?.escalation?.required && <EscalationBanner escalation={latestParsed.escalation} />}
+                    {latestParsed?.escalation?.required && <EscalationBanner escalation={latestParsed.escalation} onCallStaff={startVoiceCall} />}
 
                     {/* Booking */}
                     {latestParsed?.booking_details && (
@@ -1137,20 +1641,36 @@ export default function Page() {
                     <Separator className="my-2" />
                     <div>
                       <h3 className="text-[11px] font-semibold font-sans text-muted-foreground uppercase tracking-wider mb-2">Powered By</h3>
-                      <Card className="border border-border/30 shadow-sm bg-secondary/20">
-                        <CardContent className="p-3">
-                          <div className="flex items-center gap-2">
-                            <div className={`w-2 h-2 rounded-full flex-shrink-0 ${activeAgentId ? 'bg-green-500 animate-pulse' : 'bg-green-500'}`} />
-                            <div className="flex-1 min-w-0">
-                              <p className="text-xs font-sans font-medium text-foreground truncate">Hotel Concierge Agent</p>
-                              <p className="text-[10px] text-muted-foreground font-sans">
-                                {activeAgentId ? 'Processing request...' : 'Ready'}
-                              </p>
+                      <div className="space-y-2">
+                        <Card className="border border-border/30 shadow-sm bg-secondary/20">
+                          <CardContent className="p-3">
+                            <div className="flex items-center gap-2">
+                              <div className={`w-2 h-2 rounded-full flex-shrink-0 ${activeAgentId === AGENT_ID ? 'bg-green-500 animate-pulse' : 'bg-green-500'}`} />
+                              <div className="flex-1 min-w-0">
+                                <p className="text-xs font-sans font-medium text-foreground truncate">Hotel Concierge Agent</p>
+                                <p className="text-[10px] text-muted-foreground font-sans">
+                                  {activeAgentId === AGENT_ID ? 'Processing request...' : 'Ready'}
+                                </p>
+                              </div>
+                              <Badge variant="outline" className="text-[9px] font-sans px-1">JSON</Badge>
                             </div>
-                            <Badge variant="outline" className="text-[9px] font-sans px-1">JSON</Badge>
-                          </div>
-                        </CardContent>
-                      </Card>
+                          </CardContent>
+                        </Card>
+                        <Card className="border border-border/30 shadow-sm bg-secondary/20">
+                          <CardContent className="p-3">
+                            <div className="flex items-center gap-2">
+                              <div className={`w-2 h-2 rounded-full flex-shrink-0 ${activeAgentId === VOICE_AGENT_ID ? 'bg-green-500 animate-pulse' : 'bg-green-500'}`} />
+                              <div className="flex-1 min-w-0">
+                                <p className="text-xs font-sans font-medium text-foreground truncate">Voice Escalation Agent</p>
+                                <p className="text-[10px] text-muted-foreground font-sans">
+                                  {activeAgentId === VOICE_AGENT_ID ? 'On call...' : 'Ready'}
+                                </p>
+                              </div>
+                              <Badge variant="outline" className="text-[9px] font-sans px-1">Voice</Badge>
+                            </div>
+                          </CardContent>
+                        </Card>
+                      </div>
                     </div>
                   </div>
                 </ScrollArea>
